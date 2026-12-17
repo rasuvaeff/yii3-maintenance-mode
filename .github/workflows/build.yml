@@ -284,6 +284,18 @@ jobs:
             echo "No previous tag - skipping BC check"
             exit 0
           fi
+          # roave installs the FROM revision's dependencies in a temp clone.
+          # Composer 2.11+ blocks advisory-affected versions during resolve, so
+          # a tag whose dependencies are now fully blocked by unpatched-forever
+          # advisories (ER-050) cannot be installed at all and the job dies
+          # before any comparison. The package's own policy.advisories.ignore-id
+          # list governs our own resolves - apply the same list to the global
+          # composer config so the FROM sandbox resolves too: the old code is
+          # only autoloaded for static analysis, nothing executes.
+          IDS="$(jq -c '.config.policy."advisories"."ignore-id" // []' composer.json)"
+          if [ "$IDS" != "[]" ]; then
+            composer config --global --json policy.advisories.ignore-id "$IDS"
+          fi
           CODE=0
           OUTPUT="$(composer bc-check -- --from="$LATEST" --install-development-dependencies 2>&1)" || CODE=$?
           printf '%s\n' "$OUTPUT"
