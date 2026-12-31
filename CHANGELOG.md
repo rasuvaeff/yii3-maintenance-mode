@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `predis/predis` in `require-dev` and `suggest` is now `^3.9`: earlier versions carry open security advisories, and 3.9.0 is the first release outside all of them. The package still does not require predis, so an application picks its own version; upgrade it if you use `Redis\PredisMaintenanceClient`.
+
 ## 1.3.0 — 2026-11-26
 
 - Enh #29: Add PHP 8.6 support: `"php": "8.3 - 8.6"`, a regular (non-experimental) PHP 8.6 job in the CI matrix, and the backward-compatibility job moved to PHP 8.5. Unlocked by `yiisoft/error-handler` 4.3.3, which lifted its PHP ceiling to 8.6.

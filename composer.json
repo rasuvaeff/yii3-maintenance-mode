@@ -34,7 +34,7 @@
         "infection/infection": "^0.35",
         "maglnet/composer-require-checker": "^4.17",
         "nyholm/psr7": "^1.8",
-        "predis/predis": "^3.8",
+        "predis/predis": "^3.9",
         "rector/rector": "^2.4",
         "roave/backward-compatibility-check": "^8.0",
         "testo/bridge-infection": "^0.1.6",
@@ -45,7 +45,7 @@
     },
     "suggest": {
         "ext-redis": "Required to use Redis\\PhpRedisMaintenanceClient",
-        "predis/predis": "Required to use Redis\\PredisMaintenanceClient (^3.8, pure-PHP alternative to ext-redis)"
+        "predis/predis": "Required to use Redis\\PredisMaintenanceClient (^3.9, pure-PHP alternative to ext-redis)"
     },
     "autoload": {
         "psr-4": {
@@ -78,7 +78,8 @@
                     "PKSA-f9j7-4qg7-xnh7",
                     "PKSA-b567-hr8h-6y87",
                     "PKSA-hqv4-17sz-1xjt",
-                    "PKSA-9dc3-9gw5-3ypy"
+                    "PKSA-9dc3-9gw5-3ypy",
+                    "PKSA-b9nx-czcm-7mvn"
                 ]
             }
         },
