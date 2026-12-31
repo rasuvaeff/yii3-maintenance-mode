@@ -9,9 +9,11 @@ on:
 permissions:
   contents: read
 
+# Only a pull request cancels its own stale runs. Every push to master gets a
+# group of its own: that run carries the full mutation pass.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -23,62 +25,12 @@ jobs:
       mutation: ${{ steps.filter.outputs.mutation }}
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-
       - name: Detect relevant changes
         id: filter
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            BASE="$BASE_SHA"
-          elif [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
-            # First push to a new branch: there is no base to diff against, so
-            # every filter says yes. Both outputs must be set here — an unset
-            # one reads as false downstream and silently skips its job.
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "mutation=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          else
-            BASE="$BEFORE_SHA"
-          fi
+        uses: rasuvaeff/ci/changes@v1
 
-          if git diff --quiet "$BASE" "$GITHUB_SHA" -- \
-            src tests config examples composer.json testo.php psalm.xml \
-            rector.php .php-cs-fixer.php infection.json5 \
-            .github/workflows/build.yml; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-
-          # Mutation is by far the most expensive job, so it gets a narrower
-          # filter than the rest: only what can change which mutants exist or
-          # which tests kill them. Style and static-analysis configs, examples
-          # and this workflow cannot. Explicit trade: editing the mutation STEP
-          # here no longer re-runs it — a break surfaces on the next source
-          # change or a manual re-run, which beats paying the full mutation run
-          # on every docs and CI edit.
-          if git diff --quiet "$BASE" "$GITHUB_SHA" -- \
-            src tests composer.json testo.php infection.json5; then
-            echo "mutation=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "mutation=true" >> "$GITHUB_OUTPUT"
-          fi
-
-  # Not gated on 'changes' like the other jobs below: when a matrix job's own
-  # `if` is false, GitHub Actions skips it as ONE unit and posts a single
-  # check run named literally "PHP ${{ matrix.php }}" (the unexpanded
-  # template), never the per-version names ("PHP 8.3" etc.) that branch
-  # protection requires. Those required checks then sit in Pending forever
-  # and the PR is permanently unmergeable. Non-matrix jobs don't have this
-  # problem, so they stay gated.
+  # Never gated on 'changes': a skipped matrix job reports one check with an
+  # unexpanded name, and the required "PHP 8.x" checks would stay pending.
   build:
     name: PHP ${{ matrix.php }}
     runs-on: ubuntu-latest
@@ -93,55 +45,14 @@ jobs:
           - '8.6'
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up
+        uses: rasuvaeff/ci/setup@v1
         with:
-          persist-credentials: false
-
-      - name: Setup PHP
-        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
-        with:
-          php-version: ${{ matrix.php }}
-          coverage: none
+          php: ${{ matrix.php }}
           extensions: json, filter, dom, mbstring
-          tools: composer:v2
-
-      - name: Cache Composer dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.composer/cache
-          key: composer-${{ runner.os }}-${{ hashFiles('**/composer.json') }}
-          restore-keys: composer-${{ runner.os }}-
-
-      # roave/backward-compatibility-check and maglnet/composer-require-checker
-      # pin "php": "~8.4.0 || ~8.5.0", so on 8.6 they are dropped instead of
-      # installing everything with --ignore-platform-req (which would also hide
-      # a real runtime dependency that refuses 8.6). Neither is needed here:
-      # the BC check has its own job, require-checker runs on 8.3-8.5. Remove
-      # this step once both allow 8.6. See docs/php-8.6-rollout-status.md.
-      - name: Drop dev tools without PHP 8.6 support
-        if: ${{ matrix.php == '8.6' }}
-        run: >-
-          composer remove --dev --no-update --no-interaction
-          roave/backward-compatibility-check maglnet/composer-require-checker
-
-      - name: Install dependencies
-        run: composer install --no-interaction --no-progress --prefer-dist
 
       - name: Build
-        if: ${{ matrix.php != '8.6' }}
-        run: composer build
-
-      # `composer build` minus cs (php-cs-fixer refuses 8.6 syntax) and minus
-      # require-checker (dropped above). Style and require-checker are covered
-      # by the 8.3-8.5 jobs. Switch to `composer build` once both support 8.6.
-      - name: Build (PHP 8.6)
-        if: ${{ matrix.php == '8.6' }}
-        run: |
-          composer validate --strict
-          composer normalize --dry-run
-          composer psalm
-          composer test
+        uses: rasuvaeff/ci/build@v1
 
   prefer-lowest:
     name: Prefer lowest
@@ -150,31 +61,15 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up
+        uses: rasuvaeff/ci/setup@v1
         with:
-          persist-credentials: false
-
-      - name: Setup PHP
-        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
-        with:
-          php-version: '8.3'
-          coverage: none
+          php: '8.3'
           extensions: json, filter, dom, mbstring
-          tools: composer:v2
-
-      - name: Cache Composer dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.composer/cache
-          key: composer-${{ runner.os }}-${{ hashFiles('**/composer.json') }}
-          restore-keys: composer-${{ runner.os }}-
-
-      - name: Install dependencies
-        run: composer update --prefer-lowest --prefer-stable --no-interaction --no-progress
+          dependencies: lowest
 
       - name: Build
-        run: composer build
+        uses: rasuvaeff/ci/build@v1
 
   coverage:
     name: Coverage & Mutation
@@ -237,88 +132,14 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up
+        uses: rasuvaeff/ci/setup@v1
         with:
-          persist-credentials: false
+          # roave compares sources statically: one PHP version is enough, and
+          # 8.5 is the newest it installs on.
+          php: '8.5'
+          extensions: json, filter, dom, mbstring, bcmath, intl
           fetch-depth: 0
 
-      - name: Setup PHP
-        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
-        with:
-          # roave compares the two revisions' sources statically, so one PHP
-          # version is enough; 8.5 is the newest it installs on (~8.4 || ~8.5).
-          php-version: '8.5'
-          coverage: none
-          extensions: json, filter, dom, mbstring, bcmath, intl
-          tools: composer:v2
-
-      - name: Cache Composer dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.composer/cache
-          key: composer-${{ runner.os }}-${{ hashFiles('**/composer.json') }}
-          restore-keys: composer-${{ runner.os }}-
-
-      - name: Install dependencies
-        run: composer install --no-interaction --no-progress --prefer-dist
-
       - name: Backward compatibility check
-        # Real breaks pass only across an intended major bump: the top
-        # version heading in CHANGELOG.md declares a higher major than the
-        # latest tag. Minor/patch releases stay gated on a clean report.
-        #
-        # A report made up ENTIRELY of "[BC] SKIPPED: ..." lines is also a
-        # pass: SKIPPED means roave/better-reflection could not statically
-        # parse a construct (observed for enum-case and `new Expr()` default
-        # values in promoted constructor properties) - it is not a detected
-        # break. Once a class contains this pattern, EVERY future run reports
-        # the identical SKIPPED finding against ANY --from tag, including a
-        # diff against itself, so gating on it would permanently block every
-        # subsequent PR regardless of content. A single genuine
-        # "[BC] CHANGED:"/"[BC] REMOVED:"/"[BC] ADDED:" line anywhere in the
-        # report still fails the build.
-        run: |
-          LATEST="$(git describe --tags --abbrev=0 2>/dev/null || true)"
-          if [ -z "$LATEST" ]; then
-            echo "No previous tag - skipping BC check"
-            exit 0
-          fi
-          # roave installs the FROM revision's dependencies in a temp clone.
-          # Composer 2.11+ blocks advisory-affected versions during resolve, so
-          # a tag whose dependencies are now fully blocked by unpatched-forever
-          # advisories (ER-050) cannot be installed at all and the job dies
-          # before any comparison. The package's own policy.advisories.ignore-id
-          # list governs our own resolves - apply the same list to the global
-          # composer config so the FROM sandbox resolves too: the old code is
-          # only autoloaded for static analysis, nothing executes.
-          IDS="$(jq -c '.config.policy."advisories"."ignore-id" // []' composer.json)"
-          if [ "$IDS" != "[]" ]; then
-            composer config --global --json policy.advisories.ignore-id "$IDS"
-          fi
-          CODE=0
-          OUTPUT="$(composer bc-check -- --from="$LATEST" --install-development-dependencies 2>&1)" || CODE=$?
-          printf '%s\n' "$OUTPUT"
-          if [ "$CODE" -eq 0 ]; then
-            exit 0
-          fi
-          NEXT="$(grep -m1 -oE '## [0-9]+\.[0-9]+\.[0-9]+' CHANGELOG.md | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
-          LATEST_MAJOR="${LATEST#v}"; LATEST_MAJOR="${LATEST_MAJOR%%.*}"
-          NEXT_MAJOR="${NEXT%%.*}"
-          # Only code 3 means "breaks detected". Anything else is roave itself
-          # failing (128 when it cannot clone or resolve the old tag), and a
-          # crash must never be waved through by a CHANGELOG heading or a
-          # SKIPPED-only report.
-          if [ "$CODE" -eq 3 ] && [ -n "$NEXT_MAJOR" ] && [ "$NEXT_MAJOR" -gt "$LATEST_MAJOR" ]; then
-            echo "CHANGELOG declares $NEXT - a new major over $LATEST; BC breaks are expected, treating as pass."
-            exit 0
-          fi
-          if [ "$CODE" -eq 3 ]; then
-            TOTAL="$(printf '%s\n' "$OUTPUT" | { grep -cE '^\[BC\] ' || true; })"
-            SKIPPED="$(printf '%s\n' "$OUTPUT" | { grep -cE '^\[BC\] SKIPPED:' || true; })"
-            if [ "$TOTAL" -gt 0 ] && [ "$TOTAL" -eq "$SKIPPED" ]; then
-              echo "All $TOTAL finding(s) are roave/better-reflection SKIPPED entries (a static-analysis limitation, not a detected break); treating as pass."
-              exit 0
-            fi
-          fi
-          exit "$CODE"
+        uses: rasuvaeff/ci/compatibility@v1

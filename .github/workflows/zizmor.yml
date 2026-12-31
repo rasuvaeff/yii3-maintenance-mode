@@ -1,17 +1,16 @@
-name: zizmor
+name: GitHub Actions security
 
 on:
   pull_request:
     paths: &paths
-      - '.github/**.yml'
-      - '.github/**.yaml'
+      - '.github/**/*.yml'
+      - '.github/**/*.yaml'
   push:
     branches:
       - master
     paths: *paths
 
 permissions:
-  actions: read # Required by zizmor when reading workflow metadata through the API
   contents: read
 
 concurrency:
@@ -24,19 +23,5 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Run zizmor
-        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
-        with:
-          persona: auditor
-          advanced-security: false
-          annotations: true
-          # Pinned like the monorepo template: a floating zizmor would flap
-          # on every upstream release, and the online pin-comment audit it
-          # grew flags the whole fleet's `# v2` setup-php comments.
-          online-audits: false
-          version: 1.25.2
+      - name: Audit GitHub Actions
+        uses: rasuvaeff/ci/zizmor@v1
